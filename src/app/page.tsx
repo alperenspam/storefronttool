@@ -9,13 +9,12 @@ import TextInput from "@/components/TextInput";
 import GenerationProgress, {
   GenerationJob,
 } from "@/components/GenerationProgress";
-import StyleAnalyzer from "@/components/StyleAnalyzer";
 import AIEditor from "@/components/AIEditor";
 import { getLanguageByCode, POPULAR_LANGUAGES } from "@/lib/languages";
 import { parseEmphasis } from "@/lib/translations";
 
-type FlowType = "create-mockup" | "localize-existing" | "clone-style" | "edit-ai";
-type Step = "choose" | "upload" | "analyze-style" | "upload-targets" | "mockup" | "configure" | "generate" | "edit-ai";
+type FlowType = "create-mockup" | "localize-existing" | "edit-ai";
+type Step = "choose" | "upload" | "mockup" | "configure" | "generate" | "edit-ai";
 
 interface UploadedImage {
   id: string;
@@ -26,6 +25,8 @@ interface UploadedImage {
 
 interface ImageWithText extends UploadedImage {
   text: string;
+  isOcrLoading?: boolean;
+  ocrError?: string;
 }
 
 // Extended job type for multi-image support
@@ -43,11 +44,6 @@ export default function Home() {
   
   // For localize-existing flow (multiple images with individual texts)
   const [imagesWithText, setImagesWithText] = useState<ImageWithText[]>([]);
-  
-  // For clone-style flow
-  const [referenceImages, setReferenceImages] = useState<UploadedImage[]>([]);
-  const [targetImages, setTargetImages] = useState<ImageWithText[]>([]);
-  const [stylePrompt, setStylePrompt] = useState<string>("");
   
   // Shared: final image to localize (for mockup flow)
   const [imageToLocalize, setImageToLocalize] = useState<string>("");
@@ -89,9 +85,6 @@ export default function Home() {
     setScreenshotText("");
     setJobs([]);
     setCurrentImageIndex(0);
-    setReferenceImages([]);
-    setTargetImages([]);
-    setStylePrompt("");
     setAiEditResult(undefined);
     setIsAiEditing(false);
   };
@@ -109,20 +102,74 @@ export default function Home() {
     setCurrentStep("configure");
   }, []);
 
-  // Flow 2: Multi-image - handle images change
-  const handleImagesChange = useCallback((images: UploadedImage[]) => {
-    setImagesWithText(prev => {
-      // Keep existing texts for images that are still present
-      const newImagesWithText: ImageWithText[] = images.map(img => {
-        const existing = prev.find(p => p.id === img.id);
-        return {
-          ...img,
-          text: existing?.text || "",
-        };
-      });
-      return newImagesWithText;
+  // Flow 2: Multi-image - handle images change with auto OCR
+  const handleImagesChange = useCallback(async (images: UploadedImage[]) => {
+    // Find new images that need OCR
+    const existingIds = new Set(imagesWithText.map(img => img.id));
+    const newImages = images.filter(img => !existingIds.has(img.id));
+    
+    // Keep existing texts for images that are still present, mark new ones as loading
+    const updatedImages: ImageWithText[] = images.map(img => {
+      const existing = imagesWithText.find(p => p.id === img.id);
+      if (existing) {
+        return existing;
+      }
+      // New image - mark as loading OCR
+      return {
+        ...img,
+        text: "",
+        isOcrLoading: true,
+      };
     });
-  }, []);
+    
+    setImagesWithText(updatedImages);
+    
+    // Run OCR for new images
+    for (const newImg of newImages) {
+      try {
+        const response = await fetch("/api/ocr", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ imageUrl: newImg.url }),
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok && data.success) {
+          // Combine title (with emphasis) and subtitle
+          let extractedText = data.title || "";
+          if (data.subtitle) {
+            extractedText += "\n" + data.subtitle;
+          }
+          
+          setImagesWithText(prev => 
+            prev.map(img => 
+              img.id === newImg.id 
+                ? { ...img, text: extractedText, isOcrLoading: false }
+                : img
+            )
+          );
+        } else {
+          setImagesWithText(prev => 
+            prev.map(img => 
+              img.id === newImg.id 
+                ? { ...img, isOcrLoading: false, ocrError: "OCR failed" }
+                : img
+            )
+          );
+        }
+      } catch (error) {
+        console.error("OCR error:", error);
+        setImagesWithText(prev => 
+          prev.map(img => 
+            img.id === newImg.id 
+              ? { ...img, isOcrLoading: false, ocrError: "OCR failed" }
+              : img
+          )
+        );
+      }
+    }
+  }, [imagesWithText]);
 
   // Flow 2: Update text for specific image
   const handleImageTextChange = useCallback((imageId: string, text: string) => {
@@ -139,54 +186,7 @@ export default function Home() {
     }
   }, [imagesWithText]);
 
-  // Flow 3: Clone Style - handle reference images
-  const handleReferenceImagesChange = useCallback((images: UploadedImage[]) => {
-    setReferenceImages(images);
-  }, []);
-
-  // Flow 3: Clone Style - continue to style analysis
-  const handleContinueToAnalysis = useCallback(() => {
-    if (referenceImages.length > 0) {
-      setCurrentStep("analyze-style");
-    }
-  }, [referenceImages]);
-
-  // Flow 3: Clone Style - handle style prompt ready
-  const handleStylePromptReady = useCallback((prompt: string) => {
-    setStylePrompt(prompt);
-    setCurrentStep("upload-targets");
-  }, []);
-
-  // Flow 3: Clone Style - handle target images
-  const handleTargetImagesChange = useCallback((images: UploadedImage[]) => {
-    setTargetImages(prev => {
-      const newImagesWithText: ImageWithText[] = images.map(img => {
-        const existing = prev.find(p => p.id === img.id);
-        return {
-          ...img,
-          text: existing?.text || "",
-        };
-      });
-      return newImagesWithText;
-    });
-  }, []);
-
-  // Flow 3: Update text for specific target image
-  const handleTargetTextChange = useCallback((imageId: string, text: string) => {
-    setTargetImages(prev => 
-      prev.map(img => img.id === imageId ? { ...img, text } : img)
-    );
-  }, []);
-
-  // Flow 3: Continue to configure from targets
-  const handleTargetsToConfigure = useCallback(() => {
-    if (targetImages.length > 0) {
-      setCurrentImageIndex(0);
-      setCurrentStep("configure");
-    }
-  }, [targetImages]);
-
-  // Flow 4: AI Edit - generate with custom prompt and multiple images
+  // Flow 3: AI Edit - generate with custom prompt and multiple images
   const handleAiEditGenerate = useCallback(async (imageUrls: (string | null)[], prompt: string) => {
     setIsAiEditing(true);
     setAiEditResult(undefined);
@@ -225,8 +225,6 @@ export default function Home() {
     
     if (flowType === "create-mockup") {
       imagesToProcess = [{ id: "mockup", url: imageToLocalize, preview: imageToLocalize, text: screenshotText }];
-    } else if (flowType === "clone-style") {
-      imagesToProcess = targetImages.map(img => ({ id: img.id, url: img.url, preview: img.preview, text: img.text }));
     } else {
       imagesToProcess = imagesWithText.map(img => ({ id: img.id, url: img.url, preview: img.preview, text: img.text }));
     }
@@ -302,32 +300,29 @@ export default function Home() {
       try {
         const translationContext =
           emphasizedWords.length > 0
-            ? `The key words to emphasize are: ${emphasizedWords.join(", ")}. `
+            ? `The emphasized words are: ${emphasizedWords.join(", ")}. Keep these words visually emphasized (bold, different color, or larger) in the translation.`
             : "";
 
-        let prompt: string;
-        let imageUrls: string[] = [uploadedImageUrl];
-        
-        if (flowType === "clone-style" && stylePrompt) {
-          // For clone-style, use the AI-generated style prompt
-          prompt = `${stylePrompt}
+        const prompt = `Edit this App Store screenshot for ${job.language.name} (${job.language.nativeName}) localization.
 
-NOW APPLY THIS STYLE to create an App Store screenshot.
-
-TEXT TO ADD (in ${job.language.name} / ${job.language.nativeName}): "${cleanText}"
+TASK 1 - MARKETING TITLE:
+Replace the main marketing headline/title text with this ${job.language.name} translation: "${cleanText}"
 ${translationContext}
 
-IMPORTANT REQUIREMENTS:
-- Apply the analyzed style exactly as described above
-- Replace any existing text with the provided ${job.language.name} text
-- Keep the app screenshot content from the provided image
-- Position text in the same area as the reference style
-- Make it look professional and ready for the App Store
-- Ensure text is clearly readable and properly sized
-- The final image will be resized to 1242x2688 pixels, so keep text in the upper 60% with generous margins`;
-        } else {
-          prompt = `Edit this App Store screenshot. Replace the text with ${job.language.name} (${job.language.nativeName}) translation of: "${cleanText}". ${translationContext}Keep the exact same design, layout, colors, and visual style. Only change the text to ${job.language.name}. The text should be clearly readable, properly sized, and fit within the design without being cut off. Make it look professional and ready for the App Store.`;
-        }
+TASK 2 - APP UI TEXT (AUTOMATIC):
+Find and translate ALL text visible inside the app mockup/device frame to ${job.language.name}. This includes:
+- Navigation labels (Home, Settings, Profile, etc.)
+- Button text
+- Menu items  
+- Tab bar labels
+- Any other UI text visible in the app screenshot
+
+RULES:
+- Keep the exact same design, layout, colors, and visual style
+- Maintain text positions, sizes, and formatting
+- The marketing title should keep any emphasis (bold, color) from the original
+- App UI text should match the original styling exactly
+- Make it look professional and ready for the App Store`;
 
         setJobs((prev) =>
           prev.map((j) => (j.id === job.id ? { ...j, progress: 30 } : j))
@@ -338,7 +333,6 @@ IMPORTANT REQUIREMENTS:
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             imageUrl: uploadedImageUrl,
-            imageUrls: imageUrls,
             prompt,
             targetLang: job.language.code,
             targetLangName: job.language.name,
@@ -430,10 +424,29 @@ IMPORTANT REQUIREMENTS:
       try {
         const translationContext =
           emphasizedWords.length > 0
-            ? `The key words to emphasize are: ${emphasizedWords.join(", ")}. `
+            ? `The emphasized words are: ${emphasizedWords.join(", ")}. Keep these words visually emphasized (bold, different color, or larger) in the translation.`
             : "";
 
-        const prompt = `Edit this App Store screenshot. Replace the text with ${job.language.name} (${job.language.nativeName}) translation of: "${cleanText}". ${translationContext}Keep the exact same design, layout, colors, and visual style. Only change the text to ${job.language.name}. The text should be clearly readable, properly sized, and fit within the design without being cut off. Make it look professional and ready for the App Store.`;
+        const prompt = `Edit this App Store screenshot for ${job.language.name} (${job.language.nativeName}) localization.
+
+TASK 1 - MARKETING TITLE:
+Replace the main marketing headline/title text with this ${job.language.name} translation: "${cleanText}"
+${translationContext}
+
+TASK 2 - APP UI TEXT (AUTOMATIC):
+Find and translate ALL text visible inside the app mockup/device frame to ${job.language.name}. This includes:
+- Navigation labels (Home, Settings, Profile, etc.)
+- Button text
+- Menu items  
+- Tab bar labels
+- Any other UI text visible in the app screenshot
+
+RULES:
+- Keep the exact same design, layout, colors, and visual style
+- Maintain text positions, sizes, and formatting
+- The marketing title should keep any emphasis (bold, color) from the original
+- App UI text should match the original styling exactly
+- Make it look professional and ready for the App Store`;
 
         const response = await fetch("/api/generate", {
           method: "POST",
@@ -521,19 +534,15 @@ IMPORTANT REQUIREMENTS:
 
   // Get jobs for current image
   const currentImageJobs = jobs.filter(j => j.imageIndex === currentImageIndex);
-  const totalImages = flowType === "create-mockup" ? 1 : flowType === "clone-style" ? targetImages.length : imagesWithText.length;
+  const totalImages = flowType === "create-mockup" ? 1 : imagesWithText.length;
 
   // Check if all images have text
   const allImagesHaveText = flowType === "create-mockup" 
     ? screenshotText.trim().length > 0
-    : flowType === "clone-style"
-    ? targetImages.every(img => img.text.trim().length > 0)
     : imagesWithText.every(img => img.text.trim().length > 0);
 
   const canGenerate = flowType === "create-mockup" 
     ? (imageToLocalize && screenshotText.trim() && selectedLanguages.length > 0)
-    : flowType === "clone-style"
-    ? (referenceImages.length > 0 && targetImages.length > 0 && allImagesHaveText && selectedLanguages.length > 0)
     : (imagesWithText.length > 0 && allImagesHaveText && selectedLanguages.length > 0);
 
   // Dynamic step config based on flow
@@ -544,14 +553,6 @@ IMPORTANT REQUIREMENTS:
         { key: "mockup", label: "Design", num: 2 },
         { key: "configure", label: "Configure", num: 3 },
         { key: "generate", label: "Generate", num: 4 },
-      ];
-    } else if (flowType === "clone-style") {
-      return [
-        { key: "upload", label: "Reference", num: 1 },
-        { key: "analyze-style", label: "Analyze", num: 2 },
-        { key: "upload-targets", label: "Screenshots", num: 3 },
-        { key: "configure", label: "Configure", num: 4 },
-        { key: "generate", label: "Generate", num: 5 },
       ];
     } else {
       return [
@@ -565,9 +566,7 @@ IMPORTANT REQUIREMENTS:
   const stepConfig = getStepConfig();
 
   // Get current image for configure step
-  const currentConfigImage = flowType === "clone-style" 
-    ? targetImages[currentImageIndex] 
-    : imagesWithText[currentImageIndex];
+  const currentConfigImage = imagesWithText[currentImageIndex];
 
   return (
     <main className="min-h-screen">
@@ -586,7 +585,7 @@ IMPORTANT REQUIREMENTS:
           </div>
           
           {/* Step indicator - below logo when active */}
-          {flowType && currentStep !== "choose" && (
+          {flowType && currentStep !== "choose" && currentStep !== "edit-ai" && (
             <div className="flex items-center justify-center gap-1 pb-4">
               {stepConfig.map((step, index) => (
                 <div key={step.key} className="flex items-center">
@@ -639,7 +638,7 @@ IMPORTANT REQUIREMENTS:
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 max-w-7xl mx-auto">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl mx-auto">
               {/* Option 1: Create Mockup */}
               <button
                 onClick={() => handleChooseFlow("create-mockup")}
@@ -736,55 +735,7 @@ IMPORTANT REQUIREMENTS:
                 </ul>
               </button>
 
-              {/* Option 3: Clone Style */}
-              <button
-                onClick={() => handleChooseFlow("clone-style")}
-                className="group liquid-glass liquid-glass-purple p-8 text-left"
-              >
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center mb-6">
-                  <svg
-                    className="w-8 h-8 text-white"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
-                    />
-                  </svg>
-                </div>
-                <h3 className="text-xl font-bold text-[var(--text-primary)] mb-2 group-hover:text-[var(--accent-primary)]">
-                  Clone Style
-                </h3>
-                <p className="text-[var(--text-secondary)] mb-4">
-                  Upload reference screenshots to clone their style onto your new screenshots.
-                </p>
-                <ul className="space-y-2 text-sm text-[var(--text-muted)]">
-                  <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-[var(--success)]" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-                    </svg>
-                    AI style analysis
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-[var(--success)]" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-                    </svg>
-                    Match fonts & colors
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-[var(--success)]" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-                    </svg>
-                    Consistent look
-                  </li>
-                </ul>
-              </button>
-
-              {/* Option 4: Edit with AI */}
+              {/* Option 3: Edit with AI */}
               <button
                 onClick={() => handleChooseFlow("edit-ai")}
                 className="group liquid-glass liquid-glass-orange p-8 text-left"
@@ -808,7 +759,7 @@ IMPORTANT REQUIREMENTS:
                   Edit with AI
                 </h3>
                 <p className="text-[var(--text-secondary)] mb-4">
-                  Upload 2 images and write your own prompt. Full control over the AI generation.
+                  Upload up to 3 images and write your own prompt. Full control over the AI generation.
                 </p>
                 <ul className="space-y-2 text-sm text-[var(--text-muted)]">
                   <li className="flex items-center gap-2">
@@ -821,7 +772,7 @@ IMPORTANT REQUIREMENTS:
                     <svg className="w-4 h-4 text-[var(--success)]" fill="currentColor" viewBox="0 0 20 20">
                       <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
                     </svg>
-                    Image + reference
+                    @img1, @img2, @img3 tags
                   </li>
                   <li className="flex items-center gap-2">
                     <svg className="w-4 h-4 text-[var(--success)]" fill="currentColor" viewBox="0 0 20 20">
@@ -842,15 +793,11 @@ IMPORTANT REQUIREMENTS:
               <h2 className="text-3xl font-bold text-[var(--text-primary)] mb-3">
                 {flowType === "create-mockup" 
                   ? "Upload App Screenshot" 
-                  : flowType === "clone-style"
-                  ? "Upload Reference Screenshots"
                   : "Upload Your Screenshots"}
               </h2>
               <p className="text-[var(--text-secondary)] max-w-xl mx-auto">
                 {flowType === "create-mockup"
                   ? "Upload a raw screenshot from your iOS app. We'll help you create a beautiful mockup."
-                  : flowType === "clone-style"
-                  ? "Upload 1-3 screenshots from an app whose style you want to clone. AI will analyze the font, colors, and layout."
                   : "Upload up to 8 screenshots. Each will have its own text to translate."}
               </p>
             </div>
@@ -861,25 +808,6 @@ IMPORTANT REQUIREMENTS:
                   onUpload={handleRawScreenshotUpload}
                   currentImage={rawScreenshotUrl}
                 />
-              </div>
-            ) : flowType === "clone-style" ? (
-              <div className="max-w-4xl mx-auto">
-                <MultiImageUploader
-                  images={referenceImages}
-                  onImagesChange={handleReferenceImagesChange}
-                  maxImages={3}
-                />
-                
-                {referenceImages.length > 0 && (
-                  <div className="mt-6 text-center">
-                    <button
-                      onClick={handleContinueToAnalysis}
-                      className="btn-primary"
-                    >
-                      Analyze Style with AI →
-                    </button>
-                  </div>
-                )}
               </div>
             ) : (
               <div className="max-w-4xl mx-auto">
@@ -921,7 +849,7 @@ IMPORTANT REQUIREMENTS:
                 Edit with AI
               </h2>
               <p className="text-[var(--text-secondary)] max-w-xl mx-auto">
-                Upload the image you want to edit and a reference image, then describe your changes.
+                Upload images and describe your changes using @img1, @img2, @img3 tags.
               </p>
             </div>
 
@@ -932,92 +860,6 @@ IMPORTANT REQUIREMENTS:
                 isGenerating={isAiEditing}
                 result={aiEditResult}
               />
-            </div>
-          </div>
-        )}
-
-        {/* Analyze Style Step (Clone Style only) */}
-        {currentStep === "analyze-style" && flowType === "clone-style" && (
-          <div className="animate-fade-in">
-            <div className="text-center mb-8">
-              <h2 className="text-3xl font-bold text-[var(--text-primary)] mb-3">
-                Analyze Reference Style
-              </h2>
-              <p className="text-[var(--text-secondary)] max-w-xl mx-auto">
-                AI will analyze the typography, colors, layout, and overall aesthetic of your reference screenshots.
-              </p>
-            </div>
-
-            <div className="max-w-4xl mx-auto">
-              <StyleAnalyzer
-                imageUrls={referenceImages.map(img => img.url)}
-                onPromptReady={handleStylePromptReady}
-                onBack={() => setCurrentStep("upload")}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Upload Targets Step (Clone Style only) */}
-        {currentStep === "upload-targets" && flowType === "clone-style" && (
-          <div className="animate-fade-in">
-            <div className="text-center mb-8">
-              <h2 className="text-3xl font-bold text-[var(--text-primary)] mb-3">
-                Upload Your Screenshots
-              </h2>
-              <p className="text-[var(--text-secondary)] max-w-xl mx-auto">
-                Now upload your app screenshots. The reference style will be applied to these.
-              </p>
-            </div>
-
-            {/* Show reference preview */}
-            <div className="max-w-4xl mx-auto mb-8">
-              <div className="card">
-                <h3 className="text-sm font-semibold text-[var(--text-primary)] mb-3">
-                  Reference Style ({referenceImages.length} image{referenceImages.length > 1 ? 's' : ''})
-                </h3>
-                <div className="flex gap-2 overflow-x-auto pb-2">
-                  {referenceImages.map((img, index) => (
-                    <div key={img.id} className="flex-shrink-0 w-16 h-28 rounded-lg overflow-hidden border border-[var(--border-color)]">
-                      <img src={img.preview} alt={`Reference ${index + 1}`} className="w-full h-full object-cover" />
-                    </div>
-                  ))}
-                </div>
-                <button
-                  onClick={() => setCurrentStep("upload")}
-                  className="mt-2 text-xs text-[var(--accent-primary)] hover:underline"
-                >
-                  Change references
-                </button>
-              </div>
-            </div>
-
-            <div className="max-w-4xl mx-auto">
-              <MultiImageUploader
-                images={targetImages}
-                onImagesChange={handleTargetImagesChange}
-                maxImages={8}
-              />
-              
-              {targetImages.length > 0 && (
-                <div className="mt-6 text-center">
-                  <button
-                    onClick={handleTargetsToConfigure}
-                    className="btn-primary"
-                  >
-                    Continue with {targetImages.length} screenshot{targetImages.length > 1 ? 's' : ''} →
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="mt-6 text-center">
-              <button
-                onClick={() => setCurrentStep("analyze-style")}
-                className="text-sm text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-              >
-                ← Back to style analysis
-              </button>
             </div>
           </div>
         )}
@@ -1056,26 +898,10 @@ IMPORTANT REQUIREMENTS:
               </p>
             </div>
 
-            {/* Reference preview for clone-style */}
-            {flowType === "clone-style" && referenceImages.length > 0 && (
-              <div className="card mb-6">
-                <h3 className="text-sm font-semibold text-[var(--text-primary)] mb-3">
-                  Cloning Style From
-                </h3>
-                <div className="flex gap-2 overflow-x-auto pb-2">
-                  {referenceImages.map((img, index) => (
-                    <div key={img.id} className="flex-shrink-0 w-20 h-36 rounded-lg overflow-hidden border border-[var(--border-color)]">
-                      <img src={img.preview} alt={`Reference ${index + 1}`} className="w-full h-full object-cover" />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
             {/* Multi-image: Image selector tabs */}
-            {((flowType === "localize-existing" && imagesWithText.length > 1) || (flowType === "clone-style" && targetImages.length > 1)) && (
+            {flowType === "localize-existing" && imagesWithText.length > 1 && (
               <div className="flex gap-2 overflow-x-auto pb-2">
-                {(flowType === "clone-style" ? targetImages : imagesWithText).map((img, index) => (
+                {imagesWithText.map((img, index) => (
                   <button
                     key={img.id}
                     onClick={() => setCurrentImageIndex(index)}
@@ -1156,41 +982,40 @@ IMPORTANT REQUIREMENTS:
                         This text will be translated to all selected languages.
                       </p>
                     </div>
-                  ) : flowType === "clone-style" ? (
-                    currentConfigImage && (
-                      <>
-                        <TextInput
-                          value={currentConfigImage.text}
-                          onChange={(text) => handleTargetTextChange(currentConfigImage.id, text)}
-                        />
-                        <p className="text-xs text-[var(--text-muted)] mt-2">
-                          Enter the text you want to appear on this screenshot. The reference style will be applied.
-                        </p>
-                      </>
-                    )
                   ) : (
                     currentConfigImage && (
                       <>
-                        <TextInput
-                          value={currentConfigImage.text}
-                          onChange={(text) => handleImageTextChange(currentConfigImage.id, text)}
-                        />
-                        <p className="text-xs text-[var(--text-muted)] mt-2">
-                          Enter the English text that appears in this screenshot.
-                        </p>
+                        {currentConfigImage.isOcrLoading ? (
+                          <div className="flex items-center gap-3 p-4 bg-[var(--bg-tertiary)] rounded-lg">
+                            <div className="w-5 h-5 border-2 border-[var(--accent-primary)] border-t-transparent rounded-full animate-spin"></div>
+                            <span className="text-[var(--text-secondary)]">Detecting text with OCR...</span>
+                          </div>
+                        ) : (
+                          <>
+                            <TextInput
+                              value={currentConfigImage.text}
+                              onChange={(text) => handleImageTextChange(currentConfigImage.id, text)}
+                            />
+                            <p className="text-xs text-[var(--text-muted)] mt-2">
+                              {currentConfigImage.ocrError 
+                                ? "OCR failed. Please enter the text manually."
+                                : "Text detected via OCR. Edit if needed. Use *asterisks* for emphasis."}
+                            </p>
+                          </>
+                        )}
                       </>
                     )
                   )}
                 </div>
 
                 {/* Text status for all images (multi-image only) */}
-                {((flowType === "localize-existing" && imagesWithText.length > 1) || (flowType === "clone-style" && targetImages.length > 1)) && (
+                {flowType === "localize-existing" && imagesWithText.length > 1 && (
                   <div className="card">
                     <h3 className="text-lg font-semibold text-[var(--text-primary)] mb-4">
                       Text Status
                     </h3>
                     <div className="space-y-2">
-                      {(flowType === "clone-style" ? targetImages : imagesWithText).map((img, index) => (
+                      {imagesWithText.map((img, index) => (
                         <div 
                           key={img.id}
                           className={`
@@ -1242,12 +1067,10 @@ IMPORTANT REQUIREMENTS:
                     <p className="text-sm text-[var(--text-muted)]">
                       {flowType === "create-mockup" 
                         ? `${selectedLanguages.length} languages selected`
-                        : flowType === "clone-style"
-                        ? `${targetImages.length} images × ${selectedLanguages.length} languages = ${targetImages.length * selectedLanguages.length} screenshots`
                         : `${imagesWithText.length} images × ${selectedLanguages.length} languages = ${imagesWithText.length * selectedLanguages.length} screenshots`
                       }
                     </p>
-                    {!allImagesHaveText && (flowType === "localize-existing" || flowType === "clone-style") && (
+                    {!allImagesHaveText && flowType === "localize-existing" && (
                       <p className="text-sm text-yellow-500 mt-1">
                         ⚠️ Some images don&apos;t have text yet
                       </p>
