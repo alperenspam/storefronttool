@@ -1,6 +1,6 @@
 # 🚀 Joyolabs Storefront Generator
 
-AI-powered App Store screenshot generator and localizer. Create beautiful mockups, localize existing screenshots to 39+ languages, clone styles from reference images, and edit with custom AI prompts.
+AI-powered App Store screenshot generator and localizer. Create beautiful mockups, localize existing screenshots to 39+ languages with automatic OCR, and edit with custom AI prompts.
 
 ![Next.js](https://img.shields.io/badge/Next.js-15-black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-blue)
@@ -18,19 +18,14 @@ Upload a raw app screenshot and design a beautiful mockup with:
 
 ### 2. 🌍 Localize Existing
 Batch localize up to 8 screenshots at once:
-- Individual text input per image
+- **Automatic OCR** - Text detected automatically via GPT-4o Vision
+- **Emphasis detection** - Bold/highlighted words marked with `*asterisks*`
+- **Full localization** - Both marketing title AND app UI text translated
 - Support for 39 languages
 - RTL language support (Arabic, Hebrew)
 - App Store ready dimensions (1242x2688)
 
-### 3. 🎭 Clone Style
-Upload reference screenshots to clone their style:
-- AI-powered style analysis (GPT-4o Vision)
-- Extracts fonts, colors, layouts
-- Generates matching prompts
-- Apply style to new screenshots
-
-### 4. ✏️ Edit with AI
+### 3. ✏️ Edit with AI
 Full control with custom prompts and up to 3 images:
 - Use `@img1`, `@img2`, `@img3` tags to reference images
 - Write any custom prompt
@@ -43,7 +38,7 @@ Full control with custom prompts and up to 3 images:
 - **Language:** TypeScript
 - **Styling:** Tailwind CSS 4
 - **AI Image Generation:** [fal.ai](https://fal.ai) (Nano Banana Pro)
-- **AI Style Analysis:** OpenAI GPT-4o Vision
+- **AI OCR & Analysis:** OpenAI GPT-4o Vision
 - **Image Processing:** Sharp
 - **Icons:** Lucide React
 
@@ -75,7 +70,7 @@ Create a `.env.local` file in the root directory with the following keys:
 # Get it from: https://fal.ai/dashboard/keys
 FAL_KEY=your_fal_api_key_here
 
-# Required: OpenAI API Key for style analysis (Clone Style feature)
+# Required: OpenAI API Key for OCR and text analysis
 # Get it from: https://platform.openai.com/api-keys
 OPENAI_API_KEY=your_openai_api_key_here
 ```
@@ -85,7 +80,7 @@ OPENAI_API_KEY=your_openai_api_key_here
 | Service | Purpose | Get Key |
 |---------|---------|---------|
 | **fal.ai** | AI image generation (Nano Banana Pro) | [fal.ai/dashboard/keys](https://fal.ai/dashboard/keys) |
-| **OpenAI** | Style analysis with GPT-4o Vision | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
+| **OpenAI** | OCR & text analysis with GPT-4o Vision | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
 
 ## 🚀 Deployment (Vercel)
 
@@ -109,9 +104,9 @@ storefrontgen/
 ├── src/
 │   ├── app/
 │   │   ├── api/
-│   │   │   ├── analyze-style/   # GPT-4o style analysis
 │   │   │   ├── edit-ai/         # Custom AI editing
 │   │   │   ├── generate/        # Image generation
+│   │   │   ├── ocr/             # GPT-4o OCR text detection
 │   │   │   ├── translate/       # Text translation
 │   │   │   └── upload/          # Image upload to fal.ai
 │   │   ├── globals.css          # Global styles & theme
@@ -121,7 +116,6 @@ storefrontgen/
 │   │   ├── AIEditor.tsx         # Edit with AI component
 │   │   ├── ImageUploader.tsx    # Single image upload
 │   │   ├── MultiImageUploader.tsx # Multi-image upload
-│   │   ├── StyleAnalyzer.tsx    # Style analysis UI
 │   │   └── ...
 │   └── lib/
 │       ├── languages.ts         # Supported languages
