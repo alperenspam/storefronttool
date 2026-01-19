@@ -1,0 +1,24 @@
+<svg width="400" height="400" viewBox="0 0 400 400" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="400" height="400" rx="50" fill="black"/>
+  <!-- Left J - vertical line going down then curving right and up -->
+  <path d="M70 290 
+           L70 160 
+           C70 90 120 55 175 55 
+           C230 55 270 95 270 160
+           L270 240
+           C270 295 310 330 355 330" 
+        stroke="white" 
+        stroke-width="40" 
+        stroke-linecap="round" 
+        stroke-linejoin="round" 
+        fill="none"/>
+  <!-- Bottom L - vertical going down then connecting to the curve -->
+  <path d="M175 345 
+           L175 240
+           C175 190 210 160 270 160" 
+        stroke="white" 
+        stroke-width="40" 
+        stroke-linecap="round" 
+        stroke-linejoin="round" 
+        fill="none"/>
+</svg>
